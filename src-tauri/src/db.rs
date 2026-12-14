@@ -180,6 +180,13 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE streams ADD COLUMN manual_cuts TEXT NOT NULL DEFAULT '[]'; -- JSON [[start_s, end_s], ...]
     ALTER TABLE streams ADD COLUMN upload_parts TEXT;              -- JSON [[start_s, end_s], ...]
     "#,
+    // 8: indexes for the clip and post lookups the UI runs every few seconds (list_clips joins
+    //    posts to clips; both tables were scanned in full on each poll).
+    r#"
+    CREATE INDEX IF NOT EXISTS clips_stream ON clips(stream_id);
+    CREATE INDEX IF NOT EXISTS posts_clip ON posts(clip_id);
+    CREATE INDEX IF NOT EXISTS posts_stream_platform ON posts(stream_id, platform);
+    "#,
 ];
 
 pub struct Db(Mutex<Connection>);

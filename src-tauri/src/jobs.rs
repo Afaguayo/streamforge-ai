@@ -54,6 +54,27 @@ pub fn is_cancelled() -> bool {
     CANCEL.try_with(|f| f.load(Ordering::Relaxed)).unwrap_or(false)
 }
 
+/// Resolves once the current job is cancelled; otherwise waits forever. Pairs with `cancellable`.
+pub async fn until_cancelled() {
+    while !is_cancelled() {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
+/// Runs `fut`, but gives up with `Cancelled` as soon as the job is cancelled, dropping `fut`.
+/// Use it around work that can't poll `is_cancelled()` itself, like an in-flight HTTP upload:
+/// dropping the request future aborts the connection, so a stuck upload stops at once instead
+/// of blocking the worker until the network timeout.
+pub async fn cancellable<T, F>(fut: F) -> Result<T>
+where
+    F: std::future::Future<Output = Result<T>>,
+{
+    tokio::select! {
+        r = fut => r,
+        _ = until_cancelled() => Err(Cancelled.into()),
+    }
+}
+
 /// Flags running job `id` for cancelling. False when it isn't running in this process.
 fn request_cancel(id: i64) -> bool {
     RUNNING.lock().unwrap().as_ref().and_then(|m| m.get(&id)).map(|f| f.store(true, Ordering::Relaxed)).is_some()
@@ -314,6 +335,21 @@ mod tests {
         assert!(!is_cancelled(), "no flag outside a job");
         db.job_done(job.id, "late").unwrap();
         assert_eq!(db.list_jobs(10).unwrap()[0].status, "cancelled");
+    }
+
+    #[test]
+    fn cancellable_drops_a_stuck_future() {
+        let db = Db::memory().unwrap();
+        db.enqueue("publish", None, "{}").unwrap();
+        let job = db.claim_next().unwrap().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let out: Result<()> = rt.block_on(with_cancel(job.id, async {
+            assert!(db.job_cancel(job.id).unwrap());
+            // A future that would otherwise never finish, standing in for a hung upload.
+            cancellable(std::future::pending::<Result<()>>()).await
+        }));
+        let err = out.expect_err("a cancelled upload must not succeed");
+        assert!(err.chain().any(|c| c.is::<Cancelled>()), "it ends as Cancelled, so the worker won't retry it");
     }
 
     #[test]

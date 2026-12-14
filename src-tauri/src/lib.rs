@@ -109,6 +109,7 @@ pub fn run() {
             commands::cancel_job,
             commands::clear_failed_jobs,
             commands::import_files,
+            commands::import_video,
             commands::reprobe_stream,
             commands::get_settings,
             commands::save_settings,

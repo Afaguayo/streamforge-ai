@@ -98,8 +98,8 @@ export function JobList({ jobs, onChange }: { jobs: Job[]; onChange: () => void 
               {(j.status === "failed" || j.status === "cancelled") && (
                 <Button size="sm" onClick={() => act(() => api.retryJob(j.id))}><RotateCcw size={13} /> Try again</Button>
               )}
-              {j.status === "queued" && (
-                <Button size="sm" onClick={() => act(() => api.cancelJob(j.id))}><X size={13} /> Cancel</Button>
+              {(j.status === "queued" || j.status === "running") && (
+                <Button size="sm" onClick={() => act(() => api.cancelJob(j.id))}><X size={13} /> {j.status === "running" ? "Stop" : "Cancel"}</Button>
               )}
             </div>
           </div>

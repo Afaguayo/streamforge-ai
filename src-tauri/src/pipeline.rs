@@ -866,9 +866,11 @@ async fn publish_post(ctx: &Ctx, job: &Job) -> Result<String> {
         db.job_progress(jid, x, "Uploading");
         let _ = db.conn().execute("UPDATE posts SET progress=?2 WHERE id=?1", rusqlite::params![id, x]);
     };
+    // Wrapped so Cancel stops a hung upload at once: dropping the request future aborts the
+    // connection instead of waiting out the 10-minute HTTP timeout with the worker blocked.
     let res = match p.platform.as_str() {
-        "youtube" => publish::youtube(&up, prog).await?,
-        "tiktok" => publish::tiktok(&up, prog).await?,
+        "youtube" => crate::jobs::cancellable(publish::youtube(&up, prog)).await?,
+        "tiktok" => crate::jobs::cancellable(publish::tiktok(&up, prog)).await?,
         other => return Err(anyhow!("publishing to {other} isn't available yet")),
     };
     db.conn().execute(

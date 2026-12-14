@@ -82,6 +82,13 @@ pub fn import_files(st: State<AppState>, paths: Vec<String>) -> Res<Vec<i64>> {
     paths.iter().map(|p| ingest::ingest_file(&st.db, Path::new(p)).map_err(e)).collect()
 }
 
+/// Imports a prerecorded video that was never streamed on Kick: added on its own, with the
+/// given title, and never attached to a Kick session.
+#[tauri::command]
+pub fn import_video(st: State<AppState>, path: String, title: Option<String>) -> Res<i64> {
+    ingest::ingest_standalone(&st.db, Path::new(&path), title.as_deref()).map_err(e)
+}
+
 #[tauri::command]
 pub fn reprobe_stream(st: State<AppState>, id: i64) -> Res<i64> {
     st.db.enqueue("probe", Some(id), "{}").map_err(e)

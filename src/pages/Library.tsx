@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ChevronDown, Download, FolderOpen, Plus, RefreshCw, RotateCcw, Scissors, Sparkles, Youtube } from "lucide-react";
+import { ChevronDown, Download, Film, FolderOpen, Plus, RefreshCw, RotateCcw, Scissors, Sparkles, Youtube } from "lucide-react";
 import { PICK_STREAM_KEY } from "./ClipPicker";
 import { useState } from "react";
 import type { PageId } from "../App";
@@ -154,6 +154,27 @@ export default function Library({ go }: { go: (p: PageId) => void }) {
   const { data: streams, refresh } = usePoll(api.streams, 3000);
   const { data: clips } = usePoll(api.clips, 6000);
   const [msg, setMsg] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
+  const [pending, setPending] = useState<{ path: string; title: string } | null>(null);
+
+  // A prerecorded video you never streamed: picked here, then named, then imported on its own
+  // (never matched to a Kick session).
+  const pickPrerecorded = async () => {
+    const picked = await open({ multiple: false, filters: [{ name: "Video", extensions: ["mp4", "mkv", "mov", "flv", "ts", "webm"] }] });
+    if (!picked || Array.isArray(picked)) return;
+    const name = picked.replace(/\\/g, "/").split("/").pop()?.replace(/\.[^.]+$/, "") ?? "";
+    setPending({ path: picked, title: name });
+  };
+  const confirmPrerecorded = async () => {
+    if (!pending) return;
+    try {
+      await api.importVideo(pending.path, pending.title.trim() || null);
+      setMsg({ tone: "good", text: "Added your prerecorded video; reading its details now." });
+      setPending(null);
+      refresh();
+    } catch (e) {
+      setMsg({ tone: "bad", text: errorText(e) });
+    }
+  };
 
   const importFiles = async () => {
     const picked = await open({ multiple: true, filters: [{ name: "Video", extensions: ["mp4", "mkv", "mov", "flv", "ts", "webm"] }] });
@@ -186,6 +207,9 @@ export default function Library({ go }: { go: (p: PageId) => void }) {
           <Button onClick={() => go("settings")}>
             <FolderOpen size={15} /> Recording folder
           </Button>
+          <Button onClick={pickPrerecorded}>
+            <Film size={15} /> Import prerecorded video
+          </Button>
           <Button variant="primary" onClick={importFiles}>
             <Plus size={15} /> Import recording
           </Button>
@@ -195,6 +219,27 @@ export default function Library({ go }: { go: (p: PageId) => void }) {
       {msg && (
         <div className="mb-4">
           <Notice tone={msg.tone}>{msg.text}</Notice>
+        </div>
+      )}
+      {pending && (
+        <div className="mb-4">
+          <Card title="Import a prerecorded video">
+            <p className="text-[13px] text-ink-400">A video you never streamed on Kick. It's added on its own and run through the pipeline like any recording.</p>
+            <p className="mt-2 break-all text-[13px] text-ink-300" title={pending.path}>{pending.path}</p>
+            <label className="mt-3 block text-[13px] text-ink-300">Title</label>
+            <input
+              className={`${inputCls} mt-1`}
+              value={pending.title}
+              autoFocus
+              onChange={(e) => setPending({ ...pending, title: e.target.value })}
+              onKeyDown={(e) => { if (e.key === "Enter") confirmPrerecorded(); }}
+              placeholder="A name for this video"
+            />
+            <div className="mt-3 flex gap-2">
+              <Button variant="primary" onClick={confirmPrerecorded}><Plus size={14} /> Add to library</Button>
+              <Button onClick={() => setPending(null)}>Cancel</Button>
+            </div>
+          </Card>
         </div>
       )}
       <div className="mb-4"><KickVods onMsg={setMsg} /></div>

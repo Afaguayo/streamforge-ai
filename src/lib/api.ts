@@ -243,6 +243,7 @@ export const api = {
   clearFailedJobs: () => invoke<number>("clear_failed_jobs"),
   deleteFailedPosts: () => invoke<number>("delete_failed_posts"),
   importFiles: (paths: string[]) => invoke<number[]>("import_files", { paths }),
+  importVideo: (path: string, title: string | null) => invoke<number>("import_video", { path, title }),
   reprobe: (id: number) => invoke<number>("reprobe_stream", { id }),
   settings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),

@@ -114,6 +114,39 @@ pub fn ingest_file(db: &Db, path: &Path) -> Result<i64> {
     Ok(id)
 }
 
+/// Imports a prerecorded video that was never streamed on Kick. Unlike `ingest_file`, it is
+/// never matched to a Kick session by its write time, so a file whose timestamp happens to fall
+/// inside a stream's window still stays its own entry. The given title is kept (the file name is
+/// used when none is given). Queues it for probing like any recording.
+pub fn ingest_standalone(db: &Db, path: &Path, title: Option<&str>) -> Result<i64> {
+    if !path.is_file() {
+        return Err(anyhow!("not a file: {}", path.display()));
+    }
+    if !is_video(path) {
+        return Err(anyhow!("unsupported file type: {}", path.display()));
+    }
+    let path_str = path.to_string_lossy().to_string();
+    if let Some(id) = db.stream_by_path(&path_str)? {
+        return Ok(id);
+    }
+    let size = std::fs::metadata(path)?.len() as i64;
+    let title = title
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+    let conn = db.conn();
+    conn.execute(
+        "INSERT INTO streams(source,title,file_path,file_size,status) VALUES('local',?1,?2,?3,'queued')",
+        rusqlite::params![title, path_str, size],
+    )?;
+    let id = conn.last_insert_rowid();
+    drop(conn);
+    db.enqueue("probe", Some(id), "{}")?;
+    db.log("info", "ingest", &format!("Prerecorded video added: {} (\"{title}\")", path.display()));
+    Ok(id)
+}
+
 /// Returns files whose size matched the previous scan (finished writing).
 pub fn stable_files(dir: &Path, prev: &mut HashMap<PathBuf, u64>) -> Vec<PathBuf> {
     let mut seen = HashMap::new();
@@ -240,6 +273,26 @@ mod tests {
         std::fs::write(&f, b"data").unwrap();
         assert_eq!(ingest_file(&db, &f).unwrap(), 1);
         assert_eq!(db.list_streams().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn standalone_import_stays_separate_from_a_matching_kick_session() {
+        let db = Db::memory().unwrap();
+        // A Kick session whose window would otherwise swallow the file.
+        db.conn()
+            .execute(
+                "INSERT INTO streams(source,title,status,kick_started,kick_ended) VALUES('kick','Ranked','awaiting_file',?1,?2)",
+                [(Utc::now() - chrono::Duration::hours(2)).to_rfc3339(), Utc::now().to_rfc3339()],
+            )
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("old-clip.mp4");
+        std::fs::write(&f, b"data").unwrap();
+        let id = ingest_standalone(&db, &f, Some("My edited video")).unwrap();
+        let s = db.get_stream(id).unwrap().unwrap();
+        assert_eq!((s.source.as_str(), s.title.as_str(), s.status.as_str()), ("local", "My edited video", "queued"));
+        assert!(db.get_stream(1).unwrap().unwrap().file_path.is_none(), "the Kick session kept no file");
+        assert_eq!(ingest_standalone(&db, &f, None).unwrap(), id, "re-import is a no-op");
     }
 
     #[test]
